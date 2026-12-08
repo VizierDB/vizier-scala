@@ -97,18 +97,33 @@ object vizier extends ScalaModule with SonatypeCentralPublishModule {
   }
 
   def forkArgs = Task {
-    if(internalJavaVersion() >= 11){
-      Seq(
-        // Required on Java 11+ for Arrow compatibility
-        // per: https://spark.apache.org/docs/latest/index.html
-        "-Dio.netty.tryReflectionSetAccessible=true",
+    val base =
+      if(internalJavaVersion() >= 11){
+        Seq(
+          // Required on Java 11+ for Arrow compatibility
+          // per: https://spark.apache.org/docs/latest/index.html
+          "-Dio.netty.tryReflectionSetAccessible=true",
 
-        // Required for Spark on java 11+
-        // per: https://stackoverflow.com/questions/72230174/java-17-solution-for-spark-java-lang-noclassdeffounderror-could-not-initializ
-        "--add-exports", "java.base/sun.nio.ch=ALL-UNNAMED",
-        "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED",
-      )
-    } else { Seq[String]() }
+          // Required for Spark on java 11+
+          // per: https://stackoverflow.com/questions/72230174/java-17-solution-for-spark-java-lang-noclassdeffounderror-could-not-initializ
+          "--add-exports", "java.base/sun.nio.ch=ALL-UNNAMED",
+          "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED",
+        )
+      } else { Seq[String]() }
+
+    // Read any KEY=VALUE lines from .env and pass as -D system properties so
+    // they are available inside the Vizier JVM regardless of Mill's env propagation.
+    val envFile = os.pwd / ".env"
+    val dotEnvArgs: Seq[String] =
+      if (os.exists(envFile))
+        os.read.lines(envFile)
+          .map(_.trim)
+          .filter(l => l.nonEmpty && !l.startsWith("#") && l.contains("="))
+          .map { l => val i = l.indexOf('='); s"-D${l.take(i)}=${l.drop(i + 1)}" }
+          .toSeq
+      else Seq.empty
+
+    base ++ dotEnvArgs
   }
 
 /*************************************************
