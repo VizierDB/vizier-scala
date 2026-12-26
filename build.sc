@@ -96,6 +96,24 @@ object vizier extends ScalaModule with SonatypeCentralPublishModule {
     }
   }
 
+  // os.pwd is the workspace root at module-init time but becomes T.dest inside tasks.
+  // Capture it here (before any task runs) so dotEnvArgs can find the .env file.
+  private val envFilePath: os.Path = os.pwd / ".env"
+
+  // Task.Input re-reads .env on every run so changes are picked up without
+  // needing to bust Mill's cache manually.
+  def dotEnvArgs = Task.Input {
+    val envFile = envFilePath
+    if (os.exists(envFile))
+      os.read.lines(envFile)
+        .map(_.trim)
+        .filter(l => l.nonEmpty && !l.startsWith("#") && l.contains("="))
+        .map { l => val i = l.indexOf('='); s"-D${l.take(i)}=${l.drop(i + 1)}" }
+        .toSeq
+    else
+      Seq.empty[String]
+  }
+
   def forkArgs = Task {
     val base =
       if(internalJavaVersion() >= 11){
@@ -111,19 +129,17 @@ object vizier extends ScalaModule with SonatypeCentralPublishModule {
         )
       } else { Seq[String]() }
 
-    // Read any KEY=VALUE lines from .env and pass as -D system properties so
-    // they are available inside the Vizier JVM regardless of Mill's env propagation.
-    val envFile = os.pwd / ".env"
-    val dotEnvArgs: Seq[String] =
-      if (os.exists(envFile))
-        os.read.lines(envFile)
-          .map(_.trim)
-          .filter(l => l.nonEmpty && !l.startsWith("#") && l.contains("="))
-          .map { l => val i = l.indexOf('='); s"-D${l.take(i)}=${l.drop(i + 1)}" }
-          .toSeq
-      else Seq.empty
+    base ++ dotEnvArgs()
+  }
 
-    base ++ dotEnvArgs
+  // Also expose .env lines as real environment variables so sys.env works
+  // in plugin code (more reliable from plugin classloaders than sys.props).
+  override def forkEnv = Task {
+    super.forkEnv() ++ dotEnvArgs().map { arg =>
+      val stripped = arg.stripPrefix("-D")
+      val i = stripped.indexOf('=')
+      stripped.take(i) -> stripped.drop(i + 1)
+    }.toMap
   }
 
 /*************************************************
