@@ -90,7 +90,7 @@ object PluginLoader {
     import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
     val responseText = for {
-      response <- fetch(s"/vendor/${packageId}.js")
+      response <- fetch(s"/plugins/${packageId}/bundle.js")
       text <- response.text()
     } yield text
 
