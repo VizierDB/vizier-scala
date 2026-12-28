@@ -90,6 +90,29 @@ object VizierServer
       )
   }
 
+  private val pluginRoutes = scala.collection.mutable.Map[String, Route]()
+  def registerPluginRoute(packageId:String, route:Route):Unit = {
+    pluginRoutes.update(packageId, route)
+  }
+
+  private val routeInterceptors = scala.collection.mutable.Buffer[Route => Route]()
+  def registerRouteInterceptor(f: Route => Route): Unit =
+    routeInterceptors.append(f)
+
+  // Wraps the entire route tree (API + static files + root redirect).
+  // Use this instead of registerRouteInterceptor when you need to intercept
+  // browser navigation to HTML pages (e.g. for auth redirects).
+  private val outerRouteInterceptors = scala.collection.mutable.Buffer[Route => Route]()
+  def registerOuterRouteInterceptor(f: Route => Route): Unit =
+    outerRouteInterceptors.append(f)
+
+  // Paths registered here are served with *optional* auth by the outer interceptor:
+  // the interceptor validates the token if present but never blocks the request.
+  // Plugins call this at init time to exempt sign-in pages, manifests, public APIs, etc.
+  private val publicPathPrefixes = scala.collection.mutable.Buffer[String]()
+  def registerPublicPathPrefix(prefix: String): Unit = publicPathPrefixes.append(prefix)
+  def isPublicPath(path: String): Boolean = publicPathPrefixes.exists(path.startsWith)
+
   def run()
   {
     val mainServer = 
@@ -103,7 +126,7 @@ object VizierServer
         cors() {
           handleExceptions(exceptionHandler) {
             redirectToNoTrailingSlashIfPresent(StatusCodes.MovedPermanently) {
-              concat(
+              outerRouteInterceptors.foldLeft(concat(
 
                 // API requests
                 pathPrefix("vizier-db" / "api" / "v1") {
@@ -123,8 +146,8 @@ object VizierServer
                       }
                     },
 
-                    // All the other API routes
-                    AllRoutes.routes
+                    // All the other API routes (plugins may wrap these via registerRouteInterceptor)
+                    routeInterceptors.foldLeft(AllRoutes.routes: Route)((r, f) => f(r))
                   )
                 },
 
@@ -161,9 +184,17 @@ object VizierServer
                   )
                 },
 
+                // Requests for plugin registered routes
+                pathPrefix("plugins" / Segment ) { packageId =>
+                  pluginRoutes.get(packageId) match {
+                    case None => complete(400, s"plugin package has no registered routes: ${packageId}")
+                    case Some(route) => route
+                  }
+                },
+
                 // Raw file requests get directed to the ui directory
                 getFromResourceDirectory("ui"),
-              )
+              ): Route)((r, f) => f(r))
             }
           }
         }

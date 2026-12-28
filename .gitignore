@@ -27,3 +27,6 @@ __pycache__
 /.vizier-cache
 /package-lock.json
 maven
+.env
+
+vizier-nasa-venv/

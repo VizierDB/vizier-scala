@@ -59,18 +59,19 @@ object Plugin
     val url = jar.getAbsoluteFile().toURI().toURL()
 
 
-    // This classloader is used only to load the vizier-plugin.json file.  
-    // and then discarded    
+    // Use null parent (bootstrap only) so getResourceAsStream looks exclusively
+    // inside this JAR — a mainClassLoader parent would find a previously-loaded
+    // plugin's vizier-plugin.json via delegation and return the wrong manifest.
     val preloader = new URLClassLoader(
       Array(jar.toURI.toURL),
-      Vizier.mainClassLoader
+      null
     )
 
-    val plugin = 
+    val plugin =
       Json.parse(
         preloader.getResourceAsStream("vizier-plugin.json")
       ).asOpt[Plugin]
-       .getOrElse { 
+       .getOrElse {
           throw new RuntimeException(s"$jar is not a valid Vizier Plugin")
        }
  
